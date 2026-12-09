@@ -4,10 +4,12 @@
 
 local languages = require("replent.languages")
 
+local api = vim.api
+
 local M = {}
 
 ---@class replent.Backend
----@field start fun(command: string, name: string, on_exit: fun(code: integer)): any?, string?
+---@field start fun(command: string, name: string, on_exit: fun(code: integer), opts?: table): any?, string?
 ---@field alive fun(handle: any): boolean
 ---@field send fun(handle: any, text: string, opts: { bracketed: boolean, enters: integer }): boolean Sends only if alive
 ---@field show fun(handle: any)
@@ -54,7 +56,7 @@ end
 ---@param lang string
 ---@param spec replent.Language
 ---@param command string
-local function spawn(lang, spec, command)
+local function spawn(lang, spec, command, opts)
   local b = backend()
   local name = spec.name
   local repl ---@type replent.Repl?
@@ -72,13 +74,17 @@ local function spawn(lang, spec, command)
         notify(("the %s REPL exited (code %d)"):format(name, code), vim.log.levels.WARN)
       end
     end)
-  end)
+  end, opts)
   if not handle then
     notify(("could not start %s: %s"):format(name, err), vim.log.levels.ERROR)
     return
   end
   repl = { backend = b, handle = handle }
   repls[lang] = repl
+  -- sessman.nvim saves it with the session, and brings it back through M.restore
+  if handle.buf and api.nvim_buf_is_valid(handle.buf) then
+    vim.b[handle.buf].sessman_restore = ("require('replent.repl').restore(%q, ctx)"):format(lang)
+  end
 end
 
 --- Starts the REPL of `lang`, or shows it if it runs already (in a hidden window).
@@ -103,6 +109,37 @@ function M.start(lang)
     return
   end
   spawn(lang, spec, spec.command)
+end
+
+--- Brings back the REPL of `lang` in a session sessman.nvim loads (b:sessman_restore): started
+--- again in `ctx.buf`, after its scrollback. One already started while the session loaded (e.g.
+--- by on_attach) is moved there instead.
+---@param lang string
+---@param ctx { buf: integer, cwd?: string, start: fun(cmd: string|string[], opts?: table): integer }
+function M.restore(lang, ctx)
+  local repl = running(lang)
+  if repl then
+    local buf = repl.handle.buf
+    if not buf or buf == ctx.buf or not api.nvim_buf_is_valid(buf) then
+      return
+    end
+    local wins = vim.fn.win_findbuf(ctx.buf)
+    if #wins > 0 then
+      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        pcall(api.nvim_win_close, win, false)
+      end
+      for _, win in ipairs(wins) do
+        api.nvim_win_set_buf(win, buf)
+      end
+    end
+    pcall(api.nvim_buf_delete, ctx.buf, { force = true })
+    return
+  end
+  local spec = languages.get(lang)
+  if not spec or backend() ~= require("replent.backends.terminal") then
+    return
+  end
+  spawn(lang, spec, spec.command, { buf = ctx.buf, cwd = ctx.cwd, run = ctx.start })
 end
 
 --- Stops the REPL of `lang`.

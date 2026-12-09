@@ -111,6 +111,12 @@ terminal ~
     "://" would be taken for a file in the current directory. `options`: the
     REPL window's local options.
 
+    Sessions: a REPL's buffer sets `b:sessman_restore`, so sessman.nvim
+    saves it with the session and, when the session is loaded, starts it
+    again through replent, in its window, after its saved text (the REPL
+    itself starts fresh). If the REPL was started already while the session
+    loaded (from `on_attach`), that one is moved into the saved window.
+
 tmux ~
     `position`: the side of Neovim's pane where the REPL's opens. `size`: its
     size, as tmux split-window's -l takes it (80, "40%"); nil: half.

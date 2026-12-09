@@ -196,6 +196,65 @@ describe("repl (terminal strategy)", function()
     end, api.nvim_list_bufs()))
   end)
 
+  describe("in sessman.nvim sessions", function()
+    --- A placeholder buffer shown in the current window, and a ctx like sessman's.
+    local function placeholder()
+      vim.cmd("vsplit")
+      local buf = api.nvim_create_buf(true, false)
+      api.nvim_buf_set_name(buf, "sessman://terminal/1")
+      api.nvim_win_set_buf(0, buf)
+      local started = {}
+      local ctx = {
+        buf = buf,
+        cwd = vim.fn.getcwd(),
+        start = function(cmd, opts)
+          started[#started + 1] = cmd
+          return api.nvim_buf_call(buf, function()
+            return vim.fn.jobstart(cmd, vim.tbl_extend("force", opts or {}, { term = true }))
+          end)
+        end,
+      }
+      return buf, ctx, started
+    end
+
+    it("marks the REPL's buffer to be restored through replent", function()
+      h.buffer("r", {})
+      start("r")
+      assert.equal([[require('replent.repl').restore("r", ctx)]], vim.b[repl_buffer()].sessman_restore)
+    end)
+
+    it("restores the REPL in the saved window, through ctx.start, and code reaches it", function()
+      h.buffer("r", {})
+      record = vim.fn.tempname()
+      replent.setup({ languages = { r = { command = h.recorder(record) } } })
+      local buf, ctx, started = placeholder()
+      local win = api.nvim_get_current_win()
+      repl.restore("r", ctx)
+      assert.same({ h.recorder(record) }, started)
+      assert.is_true(repl.is_running("r"))
+      assert.equal(buf, api.nvim_win_get_buf(win))
+      assert.equal("repl://R", api.nvim_buf_get_name(buf))
+      assert.equal(2, #api.nvim_list_wins())
+      vim.wait(400)
+      repl.send("r", "x <- 1")
+      assert.equal("x <- 1\r", h.recorded(record))
+    end)
+
+    it("moves a REPL started while the session loaded into the saved window", function()
+      h.buffer("r", {})
+      local _, ctx, started = placeholder()
+      local win = api.nvim_get_current_win()
+      start("r") -- (on_attach's auto-start: a split of its own)
+      assert.equal(3, #api.nvim_list_wins())
+      local buf = repl_buffer()
+      repl.restore("r", ctx)
+      assert.same({}, started)
+      assert.equal(2, #api.nvim_list_wins())
+      assert.equal(buf, api.nvim_win_get_buf(win))
+      assert.is_false(api.nvim_buf_is_valid(ctx.buf))
+    end)
+  end)
+
   it("closes the REPL: its job, buffer and window", function()
     h.buffer("r", {})
     start("r")

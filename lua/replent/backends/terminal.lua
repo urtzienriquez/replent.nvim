@@ -156,34 +156,47 @@ local function watch(handle)
 end
 
 --- Starts `command` in a terminal in a new split (the cursor stays where it is), in a buffer named
---- after the language.
+--- after the language. With `opts.buf`, in that buffer instead, in the windows that show it, run
+--- by `opts.run` (sessman's ctx.start, which shows the saved scrollback first).
 ---@param command string
 ---@param lang_name string The language's name ("R", "Python"...)
 ---@param on_exit fun(code: integer) Called when the REPL exits (not when its buffer was deleted)
+---@param opts? { buf?: integer, cwd?: string, run?: fun(cmd: string, opts: table): integer }
 ---@return replent.TerminalHandle? handle
 ---@return string? error
-function M.start(command, lang_name, on_exit)
-  local cwd = vim.fn.getcwd() -- (the code window's)
-  local buf = api.nvim_create_buf(options().listed, false)
-  local opened, win = pcall(open_window, buf)
-  if not opened then
-    pcall(api.nvim_buf_delete, buf, { force = true })
-    return nil, tostring(win)
+function M.start(command, lang_name, on_exit, opts)
+  opts = opts or {}
+  local cwd = opts.cwd or vim.fn.getcwd() -- (the code window's)
+  local buf, win = opts.buf, nil
+  if not buf then
+    buf = api.nvim_create_buf(options().listed, false)
+    local opened
+    opened, win = pcall(open_window, buf)
+    if not opened then
+      pcall(api.nvim_buf_delete, buf, { force = true })
+      return nil, tostring(win)
+    end
   end
-  local ok, job = pcall(api.nvim_buf_call, buf, function()
-    return vim.fn.jobstart(command, {
-      term = true,
-      cwd = cwd,
-      on_exit = function(_, code)
-        if api.nvim_buf_is_valid(buf) then
-          on_exit(code)
-        end
-      end,
-    })
-  end)
+  local job_opts = {
+    on_exit = function(_, code)
+      if api.nvim_buf_is_valid(buf) then
+        on_exit(code)
+      end
+    end,
+  }
+  local ok, job
+  if opts.run then
+    ok, job = pcall(opts.run, command, job_opts)
+  else
+    ok, job = pcall(api.nvim_buf_call, buf, function()
+      return vim.fn.jobstart(command, vim.tbl_extend("force", job_opts, { term = true, cwd = cwd }))
+    end)
+  end
   if not ok or type(job) ~= "number" or job <= 0 then
-    pcall(api.nvim_win_close, win, true)
-    pcall(api.nvim_buf_delete, buf, { force = true })
+    if win then
+      pcall(api.nvim_win_close, win, true)
+      pcall(api.nvim_buf_delete, buf, { force = true })
+    end
     return nil, ok and ("could not run %q"):format(command) or tostring(job)
   end
   rename(buf, lang_name)
