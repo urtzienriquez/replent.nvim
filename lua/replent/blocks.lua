@@ -17,7 +17,9 @@ local warned = {} ---@type table<string, true>
 ---@return TSNode?, integer
 local function root(buf, lang, first, last)
   local parser_lang = vim.treesitter.language.get_lang(lang) or lang
-  if not pcall(vim.treesitter.language.add, parser_lang) then
+  -- (a missing parser isn't an error: add() returns nil and a message)
+  local ok, added = pcall(vim.treesitter.language.add, parser_lang)
+  if not (ok and added) then
     if not warned[lang] then
       warned[lang] = true
       vim.notify(("replent: no tree-sitter parser for %s: code is sent line by line"):format(lang), vim.log.levels.WARN)

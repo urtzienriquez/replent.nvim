@@ -89,7 +89,8 @@ end
 
 --- Whether tree-sitter can parse `lang`.
 function M.has_parser(lang)
-  return pcall(vim.treesitter.language.add, lang)
+  local ok, added = pcall(vim.treesitter.language.add, lang)
+  return ok and added == true
 end
 
 return M
