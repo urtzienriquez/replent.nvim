@@ -1,180 +1,73 @@
+--- Julia: the channel to start, among those juliaup has installed.
+
 local M = {}
 
-local BLOCK_START = {
-  "^%s*function%s+",
-  "^%s*function%s*%(", -- anonymous functions
-  "^%s*macro%s+",
-  "^%s*for%s+",
-  "^%s*while%s+",
-  "^%s*if%s+",
-  "^%s*begin",
-  "^%s*let%s+",
-  "^%s*let%s*$",
-  "^%s*module%s+",
-  "^%s*struct%s+",
-  "^%s*mutable%s+struct%s+",
-  "^%s*abstract%s+type%s+",
-  "^%s*quote%s*$",
-  "^%s*try%s*$",
-  "^%s*@testset",
-}
-
-local BLOCK_END = "^%s*end%f[%A]"
-
-local function is_block_start(line)
-  for _, pat in ipairs(BLOCK_START) do
-    if line:match(pat) then
-      return true
+--- The channels in the output of `juliaup status`.
+---@param output string
+---@return string[]
+function M.parse_channels(output)
+  local channels = {}
+  local in_table = false
+  for line in output:gmatch("[^\r\n]+") do
+    if line:match("Default%s+Channel") then
+      in_table = true
+    elseif in_table and not line:match("^%-+$") then
+      local channel = line:match("^%s*%*?%s+(%S+)")
+      if channel then
+        channels[#channels + 1] = channel
+      end
     end
   end
-  return false
+  return channels
 end
 
-local function is_block_end(line)
-  return line:match(BLOCK_END) ~= nil
+--- The channels juliaup has installed (none without juliaup).
+---@return string[]
+function M.channels()
+  if vim.fn.executable("juliaup") == 0 then
+    return {}
+  end
+  local result = vim.system({ "juliaup", "status" }, { text = true }):wait()
+  return result.code == 0 and M.parse_channels(result.stdout or "") or {}
 end
 
---- Return (start_line, end_line) 1-indexed for the block at start_line.
----@param bufnr integer
----@param start_line integer 1-indexed
----@return integer, integer
-function M.get_block_range(bufnr, start_line)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-  start_line = start_line or vim.api.nvim_win_get_cursor(0)[1]
-
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  if #lines == 0 then
-    return start_line, start_line
-  end
-  if start_line < 1 or start_line > #lines then
-    return start_line, start_line
-  end
-
-  local current_line = lines[start_line]
-  if not current_line then
-    return start_line, start_line
-  end
-
-  -- On a block start – find matching end
-  if is_block_start(current_line) then
-    local depth = 1
-    for i = start_line + 1, #lines do
-      local l = lines[i]
-      if l then
-        if is_block_start(l) then
-          depth = depth + 1
-        elseif is_block_end(l) then
-          depth = depth - 1
-          if depth == 0 then
-            return start_line, i
+--- Picks one of `items` (with fzf-lua if it's installed), then calls `on_choice` with it (not
+--- called, or with nil, if the pick is cancelled).
+---@param items string[]
+---@param on_choice fun(item: string?)
+local function pick(items, on_choice)
+  local ok, fzf = pcall(require, "fzf-lua")
+  if ok then
+    fzf.fzf_exec(items, {
+      prompt = "Julia channel> ",
+      winopts = { title = " Julia channel ", height = 0.4, width = 0.5 },
+      actions = {
+        default = function(selected)
+          if selected[1] then
+            on_choice(selected[1])
           end
-        end
-      end
-    end
-    return start_line, start_line
+        end,
+      },
+    })
+  else
+    vim.ui.select(items, { prompt = "Julia channel: " }, on_choice)
   end
-
-  -- On a block end – return just this line
-  if is_block_end(current_line) then
-    return start_line, start_line
-  end
-
-  -- Inside a block – search backwards for the owning start
-  local block_start = nil
-  local depth = 0
-  for i = start_line - 1, 1, -1 do
-    local l = lines[i]
-    if l then
-      if is_block_end(l) then
-        depth = depth + 1
-      elseif is_block_start(l) then
-        if depth == 0 then
-          block_start = i
-          break
-        else
-          depth = depth - 1
-        end
-      end
-    end
-  end
-
-  if block_start then
-    depth = 1
-    for i = block_start + 1, #lines do
-      local l = lines[i]
-      if l then
-        if is_block_start(l) then
-          depth = depth + 1
-        elseif is_block_end(l) then
-          depth = depth - 1
-          if depth == 0 then
-            if start_line >= block_start and start_line <= i then
-              return block_start, i
-            end
-            break
-          end
-        end
-      end
-    end
-  end
-
-  return start_line, start_line
 end
 
---- Return (text, start_line, end_line) for the block at the cursor.
----@return string|nil, integer, integer
-function M.get_send_text()
-  local bufnr = vim.api.nvim_get_current_buf()
-  local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-
-  if #lines == 0 then
-    return nil, cursor_line, cursor_line
-  end
-  if cursor_line < 1 or cursor_line > #lines then
-    return nil, cursor_line, cursor_line
-  end
-
-  local cur = lines[cursor_line]
-  if not cur then
-    return nil, cursor_line, cursor_line
-  end
-  if cur:match("^%s*$") then
-    return nil, cursor_line, cursor_line
-  end
-
-  local s, e = M.get_block_range(bufnr, cursor_line)
-  if s == e then
-    return cur, s, e
-  end
-  local block = vim.api.nvim_buf_get_lines(bufnr, s - 1, e, false)
-  return table.concat(block, "\n"), s, e
-end
-
---- Print debug info about block detection at the cursor.
-function M.debug()
-  local bufnr = vim.api.nvim_get_current_buf()
-  local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-
-  if #lines == 0 then
-    vim.notify("[replent] Buffer is empty")
+--- Calls `on_command` with the command that starts Julia: `command` itself with juliaup's default
+--- channel, or with the channel the user picks when juliaup has several (`julia +1.11 ...`). Not
+--- called, or with nil, if the pick is cancelled.
+---@param command string
+---@param on_command fun(command: string?)
+function M.choose_command(command, on_command)
+  local channels = M.channels()
+  if #channels < 2 then
+    on_command(command)
     return
   end
-
-  local cur = lines[cursor_line]
-  vim.notify(
-    string.format(
-      "[replent/julia] line %d: %q\n  is_block_start=%s  is_block_end=%s",
-      cursor_line,
-      cur or "",
-      tostring(is_block_start(cur or "")),
-      tostring(is_block_end(cur or ""))
-    )
-  )
-
-  local s, e = M.get_block_range(bufnr, cursor_line)
-  vim.notify(string.format("[replent/julia] block range: %d → %d", s, e))
+  pick(channels, function(channel)
+    on_command(channel and command:gsub("^(%S+)", "%1 +" .. channel, 1) or nil)
+  end)
 end
 
 return M

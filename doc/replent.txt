@@ -1,0 +1,215 @@
+*replent.txt*    Send code to an R, Python, Julia or MATLAB REPL
+
+Author:   Urtzi Enriquez-Urzelai
+License:  GPL-3.0
+
+==============================================================================
+CONTENTS                                                    *replent-contents*
+
+    1. Introduction ............ |replent-intro|
+    2. Setup and keymaps ....... |replent-keymaps|
+    3. Options ................. |replent-options|
+    4. Commands ................ |replent-commands|
+    5. Lua API ................. |replent-api|
+    6. Sending code ............ |replent-sending|
+    7. Safety .................. |replent-safety|
+
+==============================================================================
+1. Introduction                                                *replent-intro*
+
+replent sends code from a buffer to the REPL of its language: R, Python, Julia
+or MATLAB, in a Neovim terminal or a tmux pane. In R Markdown, Quarto, Rnoweb
+and jnoweb documents, the code of each chunk goes to its language's REPL.
+
+Requirements: Neovim 0.11 or later; the tree-sitter parsers of your languages
+(without one, code is sent line by line); tmux for the "tmux" strategy.
+Optional: juliaup and fzf-lua, to pick a Julia channel.
+
+==============================================================================
+2. Setup and keymaps                                         *replent-keymaps*
+
+replent sets no keymaps. Map what you want in `on_attach`, which replent calls
+for each buffer it handles (see |replent-options|), with the buffer and the
+language of its code: >lua
+
+    local replent = require("replent")
+    replent.setup({
+      on_attach = function(buf, lang)
+        local function map(mode, lhs, rhs, desc)
+          vim.keymap.set(mode, lhs, rhs, { buffer = buf, desc = desc })
+        end
+        map("n", "<CR>", replent.send_block, "Send the code at the cursor")
+        map("x", "<CR>", replent.send_selection, "Send the selection")
+        map("n", "<leader>ro", replent.start, "Start the REPL")
+        map("n", "<leader>rq", replent.close, "Close the REPL")
+        map("n", "<leader>rb", replent.send_buffer, "Send the buffer")
+        map("n", "<leader>rd", replent.cd, "REPL to the file's folder")
+        map("n", "]]", replent.next_chunk, "Next chunk")
+        map("n", "[[", replent.prev_chunk, "Previous chunk")
+      end,
+    })
+<
+Without `setup()`, |:Replent| and the |replent-api| work all the same.
+
+==============================================================================
+3. Options                                                   *replent-options*
+
+Defaults: >lua
+
+    require("replent").setup({
+      strategy = "terminal",
+      filetypes = { "r", "python", "julia", "matlab",
+                    "rmd", "quarto", "rnoweb", "jnoweb" },
+      on_attach = nil,
+      languages = {},
+      terminal = {
+        width = 80,
+        min_editor_width = 80,
+        height = 15,
+        position = "right",
+        listed = true,
+        name = "repl://%s",
+        options = { winfixwidth = true, winfixheight = true },
+      },
+      tmux = { position = "right", size = nil },
+    })
+<
+strategy ~
+    "terminal": REPLs in Neovim terminals, in a split beside the code.
+    "tmux": REPLs in tmux panes beside Neovim's (Neovim must run in tmux).
+
+filetypes ~
+    The filetypes in which `on_attach` is called (a Quarto file only if it
+    has a chunk in a supported language). The list replaces the default one.
+
+on_attach ~
+    `function(buf, lang)`: called for each buffer replent handles. `lang` is
+    "r", "python", "julia" or "matlab" (in a document, that of its chunks).
+
+languages ~
+    Per language, what to change of the built-in settings:
+      command          The command that starts the REPL. Defaults:
+                       r       "R --no-save --quiet"
+                       python  "ipython --no-confirm-exit --no-banner --quiet"
+                       julia   "julia" (a juliaup channel is picked, if
+                               several are installed)
+                       matlab  "matlab -nodesktop -nosplash"
+      bracketed_paste  Whether code is pasted with bracketed-paste codes in
+                       the terminal strategy (in tmux, tmux decides). True for
+                       Python and Julia. Python's own REPL takes them from
+                       version 3.13: set it to false for an older one.
+
+terminal ~
+    The REPL's split. It's vertical, `width` columns wide, on the `position`
+    side ("right" or "left") if the current window is wider than `width` +
+    `min_editor_width`; else horizontal, `height` rows high ("below" or
+    "above"; a `position` of "right" or "left" puts it below). `width` 0:
+    always horizontal; `height` 0: half the window. `listed`: whether the
+    REPL's buffer shows in |:ls|. `name`: the REPL buffer's name, `%s` being
+    the language's (R, Python, Julia, MATLAB): "repl://R". A name without
+    "://" would be taken for a file in the current directory. `options`: the
+    REPL window's local options.
+
+tmux ~
+    `position`: the side of Neovim's pane where the REPL's opens. `size`: its
+    size, as tmux split-window's -l takes it (80, "40%"); nil: half.
+
+==============================================================================
+4. Commands                                                *replent-commands*
+
+                                                                    *:Replent*
+:Replent start [lang]   Start the REPL of the code at the cursor (or `lang`),
+                        or show it if its window was closed.
+:Replent close [lang]   Stop it.
+:[range]Replent send    Send the code at the cursor (|replent.send_block()|);
+                        with a range, those lines.
+:Replent buffer         Send the buffer (|replent.send_buffer()|).
+:Replent cd             Set the REPL's directory to the file's folder.
+
+==============================================================================
+5. Lua API                                                       *replent-api*
+
+All functions act on the current buffer, for the language of the code at the
+cursor: the buffer's filetype, or in a document the chunk's (outside chunks,
+the document's: its first supported chunk's, for Quarto).
+
+replent.setup({opts})                                        *replent.setup()*
+    See |replent-options|.
+
+replent.start([{lang}])                                      *replent.start()*
+    Start the REPL, or show it in a split if it runs in a hidden window.
+
+replent.close([{lang}])                                      *replent.close()*
+    Stop the REPL, and close its window.
+
+replent.is_running([{lang}])                            *replent.is_running()*
+    Whether the REPL runs.
+
+replent.send_block()                                    *replent.send_block()*
+    Send the code at the cursor, and move on (see |replent-sending|).
+
+replent.send_selection()                            *replent.send_selection()*
+    Send the visual selection as selected: the characters, the lines (in a
+    document, only their code) or the block; then leave visual mode, with the
+    cursor below the selection.
+
+replent.send_lines({first}, {last})                     *replent.send_lines()*
+    Send lines {first} to {last} (in a document, only their code).
+
+replent.send_buffer()                                  *replent.send_buffer()*
+    Send the whole buffer: in a document, the code of its chunks in the
+    language at the cursor. R sources it (`source(..., echo = TRUE)`): the
+    file itself if it's saved, else a copy.
+
+replent.send({text} [, {lang}])                               *replent.send()*
+    Send {text} (a string, or a list of lines). Returns whether it was sent.
+
+replent.cd()                                                    *replent.cd()*
+    Set the REPL's directory to the folder of the buffer's file (Neovim's
+    current directory for a buffer without a file).
+
+replent.next_chunk()                                    *replent.next_chunk()*
+replent.prev_chunk()                                    *replent.prev_chunk()*
+    Move to the first line of the next or previous chunk.
+
+replent.julia_instantiate()                      *replent.julia_instantiate()*
+    In Julia: `using Pkg; Pkg.activate("."); Pkg.instantiate()`.
+
+==============================================================================
+6. Sending code                                              *replent-sending*
+
+|replent.send_block()| sends, from the cursor's line:
+
+- on code, the top-level statement(s) that line is part of, as tree-sitter
+  parses them: a whole function definition, loop, `if`/`else`, or a pipeline
+  over several lines; with the other statements on its first and last lines
+  (`x <- 1; y <- 2`). Without a parser for the language, or in a statement
+  with a syntax error, the line alone. The cursor then goes to the next line
+  with code;
+- on a blank line or a comment, nothing: the cursor moves to the next code;
+- in a document, on a chunk's header, the whole chunk, and the cursor goes to
+  the next chunk's header; inside a chunk, as in code, but never past the
+  chunk; on the text around chunks, nothing: the cursor goes to the next
+  chunk. Chunks in other languages (bash...) and empty ones are skipped.
+
+When nothing could be sent (no REPL runs), the cursor stays.
+
+Code is pasted as each REPL needs it: Python and Julia with bracketed paste
+(blank lines inside a function are kept, and nothing is auto-indented), with
+a second Enter after Python code over several lines or a compound statement;
+R and MATLAB typed line by line. R code with a tab or a line over 4000 bytes
+(which R's console can't take as typed) is written to a temporary file and
+sourced. Control characters are removed.
+
+==============================================================================
+7. Safety                                                     *replent-safety*
+
+Code only goes to the REPL replent started for its language: in the terminal
+strategy, that terminal's job (the buffer must still be that job's terminal,
+and the job must run); in tmux, that pane, by its id, on Neovim's tmux server,
+and only while it runs the process replent started there. This is checked
+right before every send. Otherwise nothing is sent anywhere, and you're told
+no REPL runs. replent never types into a buffer, and never picks another
+terminal or pane in its place.
+
+ vim:tw=78:ts=8:ft=help:norl:

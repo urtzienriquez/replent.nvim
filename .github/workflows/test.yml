@@ -34,19 +34,27 @@ jobs:
           git clone --depth 1 https://github.com/nvim-lua/plenary.nvim \
             ~/.local/share/nvim/site/pack/test/start/plenary.nvim
 
-      - name: Ensure tmux is available
-        run: command -v tmux || sudo apt-get update && sudo apt-get install -y tmux
+      - name: Build the tree-sitter parsers (R, Python, Julia)
+        run: |
+          parsers=~/.local/share/nvim/site/parser
+          mkdir -p "$parsers"
+          build() {
+            git clone --depth 1 "$2" "/tmp/ts-$1"
+            cc -shared -fPIC -O2 -I"/tmp/ts-$1/src" "/tmp/ts-$1/src/parser.c" "/tmp/ts-$1/src/scanner.c" \
+              -o "$parsers/$1.so"
+          }
+          build r https://github.com/r-lib/tree-sitter-r
+          build python https://github.com/tree-sitter/tree-sitter-python
+          build julia https://github.com/tree-sitter/tree-sitter-julia
+
+      - name: Install tmux
+        run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
 
       - name: Run test suite
         env:
-          # Opts in to the real tmux-pane end-to-end tests in
-          # tests/tmux_backend_spec.lua. TMUX_TMPDIR isolates the default
-          # tmux socket this run creates/destroys to a scratch dir, so it
-          # can never collide with (or need to touch) any other session.
+          # The tmux tests run on a tmux server of their own (a socket in a temporary directory).
           REPLENT_TEST_TMUX: "1"
-          TMUX_TMPDIR: ${{ runner.temp }}/replent-tmux-test
         run: |
-          mkdir -p "$TMUX_TMPDIR"
           nvim --headless -u tests/minimal_init.lua \
-          -c "lua require('plenary.test_harness').test_directory('tests/', { incremental = false, sequential = true, halt_on_error = true })" \
-          -c "qa!"
+            -c "lua require('plenary.test_harness').test_directory('tests/', { minimal_init = 'tests/minimal_init.lua', sequential = true })" \
+            -c "qa!"

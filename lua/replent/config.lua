@@ -1,67 +1,78 @@
+---@class replent.WindowConfig
+---@field width integer Columns of a vertical REPL split (0: always split horizontally)
+---@field min_editor_width integer Columns left to the editor before a vertical split is used
+---@field height integer Rows of a horizontal REPL split (0: an equal split)
+---@field position "right"|"left"|"below"|"above"
+---@field listed boolean Whether the REPL buffer shows in `:ls`
+---@field name string The REPL buffer's name: `%s` is the language's ("R", "Python"...)
+---@field options table<string, any> Window-local options of the REPL window
+
+---@class replent.TmuxConfig
+---@field position "right"|"left"|"below"|"above"
+---@field size? string|integer Size of the new pane (`tmux split-window -l`), e.g. 80 or "40%"
+
+---@class replent.LanguageConfig
+---@field command? string Command that starts the REPL
+---@field bracketed_paste? boolean Wrap sent code in bracketed-paste codes (terminal strategy)
+
+---@class replent.Config
+---@field strategy "terminal"|"tmux"
+---@field filetypes string[] Filetypes in which `on_attach` runs
+---@field on_attach? fun(buf: integer, lang: string) Called for every buffer replent handles
+---@field languages table<string, replent.LanguageConfig> Overrides of the built-in languages
+---@field terminal replent.WindowConfig
+---@field tmux replent.TmuxConfig
+
 local M = {}
 
----@class ReplentConfig
+---@type replent.Config
 M.defaults = {
-  strategy = "tmux",
-  filetypes = { "python", "julia", "matlab", "quarto", "jnoweb" },
-  keymaps = {
-    send_line = "<CR>",
-    send_selection = "<CR>",
-    send_buffer = "<leader>sb",
-    start_python = "<leader>op",
-    start_julia = "<leader>oj",
-    start_matlab = "<leader>om",
-    close_python = "<leader>qp",
-    close_julia = "<leader>qj",
-    close_matlab = "<leader>qm",
-    sync_cwd = "<leader>cd",
-    next_chunk = "]]", -- (jnoweb)
-    prev_chunk = "[[",
-    julia_instantiate = "<leader>ji",
-    debug_block = "<leader>bc",
-  },
-  repl_commands = {
-    python = "ipython --no-confirm-exit --no-banner --quiet",
-    julia = "julia",
-    matlab = "matlab -nodesktop -nosplash",
-  },
-  auto_cd = false,
-  -- Options used only by the "neovim" strategy
-  neovim = {
-    -- Split width in columns. If the current window is wide enough the REPL
-    -- opens as a vertical split of this exact width; 0 = disabled.
+  strategy = "terminal",
+  filetypes = { "r", "python", "julia", "matlab", "rmd", "quarto", "rnoweb", "jnoweb" },
+  on_attach = nil,
+  languages = {},
+  terminal = {
     width = 80,
-    -- Minimum columns to leave for the editor before using an exact-width
-    -- vertical split (also used if width is disabled).
     min_editor_width = 80,
-    -- Split height in rows, used when the vertical split doesn't fit (e.g.
-    -- narrow window). 0 = disabled (equal split is used instead).
     height = 15,
-    -- Position of the REPL split: "right", "left", "below", or "above"
     position = "right",
-    -- Local options applied to the REPL window. The default keeps the REPL
-    -- at its fixed width/height, so external window resizes hit the editor
-    -- (a plain text buffer) instead of the terminal, and the REPL text is
-    -- never narrow-baked into the terminal scrollback.
-    -- Set buflisted -> nobuflisted here to hide the REPL from :ls.
-    buffer_opts = "winfixwidth winfixheight buflisted",
-    -- Map <Esc> to exit terminal-insert mode (<C-\\><C-n>)
-    esc_term = true,
+    listed = true,
+    name = "repl://%s",
+    -- (a fixed size: resizing the editor resizes the code, not the REPL)
+    options = { winfixwidth = true, winfixheight = true },
+  },
+  tmux = {
+    position = "right",
+    size = nil,
   },
 }
 
+---@type replent.Config
 M.options = vim.deepcopy(M.defaults)
 
-function M.setup(user_opts)
-  M.options = vim.tbl_deep_extend("force", M.options, user_opts or {})
+local STRATEGIES = { terminal = true, tmux = true }
+local POSITIONS = { right = true, left = true, below = true, above = true }
 
-  if M.options.strategy == "neovim" then
-    vim.g.slime_target = "neovim"
-    vim.g.slime_bracketed_paste = 0
-  else
-    vim.g.slime_target = "tmux"
-    vim.g.slime_bracketed_paste = 1
+---@param opts? table
+function M.setup(opts)
+  local merged = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
+  -- (lists replace the defaults instead of being merged into them)
+  if opts and opts.filetypes then
+    merged.filetypes = opts.filetypes
   end
+  vim.validate("strategy", merged.strategy, function(s)
+    return STRATEGIES[s] ~= nil
+  end, '"terminal" or "tmux"')
+  vim.validate("on_attach", merged.on_attach, "function", true)
+  vim.validate("filetypes", merged.filetypes, "table")
+  vim.validate("languages", merged.languages, "table")
+  vim.validate("terminal.name", merged.terminal.name, "string")
+  for _, section in ipairs({ "terminal", "tmux" }) do
+    vim.validate(section .. ".position", merged[section].position, function(p)
+      return POSITIONS[p] ~= nil
+    end, '"right", "left", "below" or "above"')
+  end
+  M.options = merged
 end
 
 return M

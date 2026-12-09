@@ -1,59 +1,93 @@
--- tests/helpers.lua
--- Shared scaffolding for replent specs: build a scratch buffer with given
--- lines/filetype, make it current, and clean it up afterwards.
+-- Shared scaffolding for the specs.
+
+local api = vim.api
 
 local M = {}
 
---- Create a scratch buffer with `lines`, set `filetype`, and make it current.
+--- A new buffer with `lines`, of `filetype`, made current (in the only window).
 ---@param filetype string
 ---@param lines string[]
----@return integer bufnr
-function M.make_buf(filetype, lines)
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  -- Avoid firing FileType autocmds (replent's plugin/replent.lua attaches
-  -- keymaps on FileType; specs exercise the Lua API directly).
-  local save_ei = vim.o.eventignore
-  vim.o.eventignore = "all"
-  vim.api.nvim_set_current_buf(buf)
+---@return integer
+function M.buffer(filetype, lines)
+  local buf = api.nvim_create_buf(true, false)
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  api.nvim_set_current_buf(buf)
   vim.bo[buf].filetype = filetype
-  vim.o.eventignore = save_ei
+  vim.bo[buf].modified = false
   return buf
 end
 
---- Move the cursor to (1-indexed) line `lnum`, column `col` (default 0).
-function M.set_cursor(lnum, col)
-  vim.api.nvim_win_set_cursor(0, { lnum, col or 0 })
+--- Moves the cursor to line `row`.
+function M.cursor(row, col)
+  api.nvim_win_set_cursor(0, { row, col or 0 })
 end
 
---- Delete a buffer created by make_buf.
-function M.cleanup(buf)
-  if buf and vim.api.nvim_buf_is_valid(buf) then
-    vim.api.nvim_buf_delete(buf, { force = true })
-  end
+--- The cursor's line.
+function M.row()
+  return api.nvim_win_get_cursor(0)[1]
 end
 
---- Close every window except the one showing `keep_buf` (or the first
---- window if `keep_buf` isn't visible). Deleting a buffer that's displayed
---- in a split (e.g. via close_repl) does NOT close that split -- it just
---- swaps in a fallback buffer -- so backend specs that open REPL splits
---- must call this in after_each to avoid leaking windows across tests that
---- share one Neovim process per spec file.
-function M.close_extra_windows(keep_buf)
-  local wins = vim.api.nvim_list_wins()
-  local keep_win = nil
-  for _, win in ipairs(wins) do
-    if keep_buf and vim.api.nvim_win_get_buf(win) == keep_buf then
-      keep_win = win
-      break
+--- A REPL command that records the bytes typed into it (the terminal in raw mode: as sent) in
+--- `path`.
+---@param path string
+---@return string
+function M.recorder(path)
+  return ("sh -c 'stty raw -echo; exec cat > %s'"):format(vim.fn.shellescape(path))
+end
+
+--- What the recorder at `path` received, once nothing more arrives.
+---@param path string
+---@return string
+function M.recorded(path)
+  local last, stable = -1, 0
+  vim.wait(3000, function()
+    local stat = vim.uv.fs_stat(path)
+    local size = stat and stat.size or -1
+    stable = size == last and size >= 0 and stable + 1 or 0
+    last = size
+    return stable >= 3
+  end, 30)
+  local f = io.open(path, "rb")
+  if not f then
+    return ""
+  end
+  local data = f:read("*a")
+  f:close()
+  return data
+end
+
+--- Collects the messages vim.notify shows while `fn` runs.
+---@param fn fun()
+---@return string[]
+function M.notifications(fn)
+  local messages, notify = {}, vim.notify
+  vim.notify = function(msg)
+    messages[#messages + 1] = msg
+  end
+  local ok, err = pcall(fn)
+  vim.notify = notify
+  assert(ok, err)
+  return messages
+end
+
+--- Stops every REPL, and leaves one window and one empty buffer.
+function M.reset()
+  for lang in pairs(require("replent.languages").builtin) do
+    require("replent.repl").close(lang)
+  end
+  vim.cmd("silent! only!")
+  vim.cmd("enew!")
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    if buf ~= api.nvim_get_current_buf() then
+      pcall(api.nvim_buf_delete, buf, { force = true })
     end
   end
-  keep_win = keep_win or wins[1]
-  for _, win in ipairs(wins) do
-    if win ~= keep_win and vim.api.nvim_win_is_valid(win) then
-      pcall(vim.api.nvim_win_close, win, true)
-    end
-  end
+  require("replent").setup({})
+end
+
+--- Whether tree-sitter can parse `lang`.
+function M.has_parser(lang)
+  return pcall(vim.treesitter.language.add, lang)
 end
 
 return M

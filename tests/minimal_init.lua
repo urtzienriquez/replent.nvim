@@ -1,17 +1,8 @@
--- tests/minimal_init.lua
--- Bootstraps plenary.nvim and replent for headless test runs.
--- Run via: nvim --headless -u tests/minimal_init.lua -c "PlenaryBustedDirectory tests/ {sequential=true}"
+-- Bootstraps replent and plenary.nvim for headless test runs (see README: Running tests).
 
--- Point rtp at the plugin root (replent) and at plenary.
 vim.opt.rtp:prepend(".")
-
--- Plenary is cloned by the CI workflow into a known location.
-local plenary_path = vim.fn.expand("~/.local/share/nvim/site/pack/test/start/plenary.nvim")
-vim.opt.rtp:append(plenary_path)
-
--- Required so vim.filetype and other basics work in headless mode.
-vim.cmd("runtime! plugin/plenary.vim")
-
--- vim-slime is a runtime dependency (actions.lua calls vim.fn["slime#send"]).
--- It isn't installed in CI; specs that exercise actions.slime_send stub
--- vim.fn["slime#send"] directly before calling it.
+vim.opt.rtp:append(vim.fn.expand("~/.local/share/nvim/site/pack/test/start/plenary.nvim"))
+vim.cmd("filetype plugin on")
+vim.cmd("runtime plugin/plenary.vim")
+vim.cmd("runtime plugin/replent.lua")
+vim.o.columns, vim.o.lines = 200, 50
