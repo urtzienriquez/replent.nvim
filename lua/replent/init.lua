@@ -79,10 +79,22 @@ end
 --- - on code: the whole top-level statement(s) on that line (a function, a loop, a pipeline...);
 --- - on a chunk's header: the whole chunk (the cursor goes to the next chunk);
 --- - on a blank line, a comment, or the text around chunks: nothing; the cursor moves on to code.
+--- Once the last statement is sent, pressing again sends nothing (until the buffer changes).
 function M.send_block()
   local buf, row = api.nvim_get_current_buf(), cursor_row()
-  local first, last, lang = 1, api.nvim_buf_line_count(buf), vim.bo[buf].filetype
+  local count = api.nvim_buf_line_count(buf)
+  local first, last, lang = 1, count, vim.bo[buf].filetype
   local after ---@type integer? (in a chunk: the line after it)
+  local indent = "" -- (a chunk's)
+
+  -- (at the end of the code, where the last statement sent left the cursor)
+  local done = vim.b[buf].replent_end
+  vim.b[buf].replent_end = nil
+  if done and done[1] == vim.b[buf].changedtick and done[2] == row then
+    vim.b[buf].replent_end = done
+    vim.notify("replent: end of the code", vim.log.levels.INFO)
+    return
+  end
 
   if document.is_document(buf) then
     local chunk = document.chunk_at(buf, row)
@@ -90,12 +102,17 @@ function M.send_block()
       goto_row(document.next_header(buf, row) or row)
       return
     end
-    after = chunk.close and chunk.close + 1
+    if chunk.close then
+      after = chunk.close + 1
+    elseif chunk.last < count then -- (a noweb chunk the next one ends)
+      after = chunk.last + 1
+    end
+    indent = document.indent(buf, chunk)
     local supported = languages.get(chunk.lang) ~= nil -- (not a bash chunk...)
     if row == chunk.header or not supported then
       local lines = api.nvim_buf_get_lines(buf, chunk.first - 1, chunk.last, false)
       local empty = not table.concat(lines):find("%S")
-      if not supported or empty or M.send(lines, chunk.lang) then
+      if not supported or empty or M.send(document.unindent(lines, indent), chunk.lang) then
         goto_row(document.next_header(buf, row) or after or chunk.last)
       end
       return
@@ -103,22 +120,23 @@ function M.send_block()
     first, last, lang = chunk.first, chunk.last, chunk.lang
   end
 
-  local spec = languages.get(lang)
-  if not spec then
+  if not languages.get(lang) then
     vim.notify("replent: no REPL for this code", vim.log.levels.WARN)
     return
   end
-  local line = api.nvim_buf_get_lines(buf, row - 1, row, false)[1]
-  local s, e
-  if not document.is_blank(line, spec.comment) then
-    s, e = require("replent.blocks").range(buf, lang, first, last, row)
-  end
+  local blocks = require("replent.blocks")
+  local s, e = blocks.range(buf, lang, first, last, row)
   if not s then -- (no code here: on to the next)
-    goto_row(document.next_code(buf, row + 1, last, spec.comment) or after or row)
+    goto_row(blocks.next_code(buf, lang, first, last, row + 1) or after or row)
     return
   end
-  if M.send(api.nvim_buf_get_lines(buf, s - 1, e, false), lang) then
-    goto_row(document.next_code(buf, e + 1, last, spec.comment) or after or last)
+  local lines = document.unindent(api.nvim_buf_get_lines(buf, s - 1, e, false), indent)
+  if M.send(lines, lang) then
+    local next = blocks.next_code(buf, lang, first, last, e + 1) or after
+    goto_row(next or last)
+    if not next then
+      vim.b[buf].replent_end = { vim.b[buf].changedtick, cursor_row() }
+    end
   end
 end
 
@@ -196,19 +214,62 @@ function M.cd()
   end
 end
 
---- Moves the cursor to the first line of the next chunk (the previous one, if `backward`).
----@param backward? boolean
-function M.next_chunk(backward)
-  local row = cursor_row()
-  local chunk = backward and document.chunk_at(0, row)
-  local header = document.next_header(0, chunk and chunk.header or row, backward)
-  if header then
-    goto_row(header + 1)
+--- Outside documents: the filetype's own `lhs` motion (its ftplugin's mapping, which `on_attach`
+--- may have replaced, else Vim's), with the count given.
+---@param lhs "]]"|"[["
+local function default_motion(lhs)
+  local count = vim.v.count > 0 and tostring(vim.v.count) or ""
+  local plug = require("replent.motions").plug(lhs)
+  if vim.fn.maparg(plug, "n") ~= "" then
+    api.nvim_feedkeys(count .. vim.keycode(plug), "m", false)
+  else
+    pcall(vim.cmd, "normal! " .. count .. lhs)
   end
 end
 
+--- Moves the cursor to the first line of the next chunk (the previous one, if `backward`):
+--- forward, the first chunk whose header is below the cursor; backward, the chunk before the one
+--- the cursor is in (its header, code or closing line), or between chunks, the one above. With a
+--- count, that many chunks. Returns whether the cursor moved to a chunk.
+---
+--- Outside documents (R, Python... files), it does what `]]` (`[[`) does there: the ftplugin's
+--- mapping, if it had one before `on_attach` mapped these keys, else Vim's motion.
+---@param backward? boolean
+---@return boolean
+function M.next_chunk(backward)
+  if not document.is_document(0) then
+    default_motion(backward and "[[" or "]]")
+    return false
+  end
+  local row = cursor_row()
+  local header ---@type integer?
+  for _ = 1, vim.v.count1 do
+    local from = row
+    if backward then
+      local chunk = document.chunk_at(0, row)
+      if not chunk and row > 1 then -- (on its closing line)
+        chunk = document.chunk_at(0, row - 1)
+        chunk = chunk and chunk.close == row and chunk or nil
+      end
+      from = chunk and chunk.header or row
+    end
+    local h = document.next_header(0, from, backward)
+    if not h then
+      break
+    end
+    header, row = h, h
+  end
+  if header then
+    goto_row(header + 1)
+    return true
+  end
+  return false
+end
+
+--- Moves the cursor to the first line of the previous chunk (see |replent.next_chunk()|).
+---@return boolean
 function M.prev_chunk()
-  M.next_chunk(true)
+  return M.next_chunk(true)
 end
 
 --- Julia: activates the project in the REPL's directory and installs its dependencies.

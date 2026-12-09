@@ -11,6 +11,9 @@
 ---@field extension? string Of the temporary file `source` runs
 ---@field needs_source? fun(text: string): boolean Code that can't be pasted, and is sourced instead
 ---@field enters? fun(text: string): integer Enter presses that run pasted code
+---@field dedent? boolean Code is sent without the indentation its lines share (Python: indented
+---  code, from inside a function or an indented chunk, would be an IndentationError)
+---@field expand_tabs? boolean Tabs are sent as spaces (MATLAB: a typed tab may complete)
 
 local M = {}
 
@@ -88,6 +91,7 @@ M.builtin = {
       return "import os; os.chdir(" .. dquote(dir) .. ")"
     end,
     enters = python_enters,
+    dedent = true,
   },
   julia = {
     name = "Julia",
@@ -106,6 +110,7 @@ M.builtin = {
     cd = function(dir)
       return "cd(" .. squote_doubled(dir) .. ")"
     end,
+    expand_tabs = true,
   },
 }
 

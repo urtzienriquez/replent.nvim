@@ -71,7 +71,11 @@ local function attach(buf)
   local lang = require("replent.document").language(buf)
   if lang then
     vim.b[buf].replent_attached = true
+    -- (the ftplugin's ]] and [[, that next_chunk() does outside documents if on_attach maps them)
+    local motions = require("replent.motions")
+    motions.keep(buf)
     config.on_attach(buf, lang)
+    motions.attached(buf)
   end
 end
 

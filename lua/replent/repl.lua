@@ -125,6 +125,38 @@ local function clean(text)
   return text
 end
 
+--- `text` without the indentation all its lines share (blank lines aside).
+---@param text string
+---@return string
+local function dedent(text)
+  local lines = vim.split(text, "\n", { plain = true })
+  local prefix ---@type string?
+  for _, line in ipairs(lines) do
+    if line:find("%S") then
+      local ws = line:match("^%s*")
+      if not prefix then
+        prefix = ws
+      else
+        local n = 0
+        while n < #prefix and n < #ws and prefix:byte(n + 1) == ws:byte(n + 1) do
+          n = n + 1
+        end
+        prefix = prefix:sub(1, n)
+      end
+      if prefix == "" then
+        return text
+      end
+    end
+  end
+  if not prefix then
+    return text
+  end
+  for i, line in ipairs(lines) do
+    lines[i] = vim.startswith(line, prefix) and line:sub(#prefix + 1) or ""
+  end
+  return table.concat(lines, "\n")
+end
+
 --- Sends `text` to the REPL of `lang`, to run. Returns whether it was sent (not if no REPL of `lang`
 --- runs).
 ---@param lang string
@@ -139,6 +171,12 @@ function M.send(lang, text)
   text = clean(text)
   if text == "" then
     return false
+  end
+  if spec.dedent then
+    text = dedent(text)
+  end
+  if spec.expand_tabs then
+    text = text:gsub("\t", "    ")
   end
   local repl = repls[lang]
   if repl then

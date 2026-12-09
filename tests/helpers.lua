@@ -28,11 +28,13 @@ function M.row()
 end
 
 --- A REPL command that records the bytes typed into it (the terminal in raw mode: as sent) in
---- `path`.
+--- `path`, after showing a prompt (`delay` seconds after it starts, if given).
 ---@param path string
+---@param delay? number
 ---@return string
-function M.recorder(path)
-  return ("sh -c 'stty raw -echo; exec cat > %s'"):format(vim.fn.shellescape(path))
+function M.recorder(path, delay)
+  local wait = delay and ("sleep %s; "):format(delay) or ""
+  return ("sh -c '%sstty raw -echo; printf \"> \"; exec cat > %s'"):format(wait, vim.fn.shellescape(path))
 end
 
 --- What the recorder at `path` received, once nothing more arrives.

@@ -182,42 +182,52 @@ function M.code_lines(buf, first, last, lang)
   end
   local chunk = M.chunk_at(buf, first)
   local inside = chunk ~= nil and chunk.header ~= first and chunk.lang == lang
+  local indent = inside and M.indent(buf, chunk --[[@as replent.Chunk]]) or ""
   local code = {}
   for _, line in ipairs(lines) do
     local l = header_lang(doc, line)
     if l then
-      inside = l == lang
+      inside, indent = l == lang, line:match("^%s*")
     elseif is_end(doc, line) then
       inside = false
     elseif inside then
-      code[#code + 1] = line
+      code[#code + 1] = M.unindent({ line }, indent)[1]
     end
   end
   return code
 end
 
---- Whether `line` holds no code: it's blank, or only a comment.
+--- The indentation of the chunk's header (a chunk in a list item is indented with it).
+---@param buf integer
+---@param chunk replent.Chunk
+---@return string
+function M.indent(buf, chunk)
+  return api.nvim_buf_get_lines(buf, chunk.header - 1, chunk.header, false)[1]:match("^%s*")
+end
+
+--- `lines` without the indentation `indent` (a chunk's) at their start.
+---@param lines string[]
+---@param indent string
+---@return string[]
+function M.unindent(lines, indent)
+  if indent == "" then
+    return lines
+  end
+  return vim.tbl_map(function(line)
+    if vim.startswith(line, indent) then
+      return line:sub(#indent + 1)
+    end
+    return line:match("^%s*$") and "" or line
+  end, lines)
+end
+
+--- Whether `line` holds no code: it's blank, or only a comment (by its text alone: without a parser).
 ---@param line string
 ---@param comment string The language's comment prefix
 ---@return boolean
 function M.is_blank(line, comment)
   local text = line:match("^%s*(.*)$")
   return text == "" or vim.startswith(text, comment)
-end
-
---- The first line from `first` to `last` with code on it.
----@param buf integer
----@param first integer
----@param last integer
----@param comment string The language's comment prefix
----@return integer?
-function M.next_code(buf, first, last, comment)
-  return scan(buf, first, 1, function(r, line)
-    if r > last then
-      return false
-    end
-    return not M.is_blank(line, comment) and r or nil
-  end) or nil
 end
 
 return M

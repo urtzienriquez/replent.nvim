@@ -75,7 +75,8 @@ Defaults: >lua
     })
 <
 strategy ~
-    "terminal": REPLs in Neovim terminals, in a split beside the code.
+    "terminal": REPLs in Neovim terminals, in a split beside the code (from
+    a floating window: beside the previous window).
     "tmux": REPLs in tmux panes beside Neovim's (Neovim must run in tmux).
 
 filetypes ~
@@ -170,7 +171,16 @@ replent.cd()                                                    *replent.cd()*
 
 replent.next_chunk()                                    *replent.next_chunk()*
 replent.prev_chunk()                                    *replent.prev_chunk()*
-    Move to the first line of the next or previous chunk.
+    Move to the first line of the next or previous chunk; with a count, that
+    many chunks. Return whether the cursor moved to a chunk.
+    `next_chunk()`: the first chunk whose header is below the cursor.
+    `prev_chunk()`: from inside a chunk (its header, its code or its closing
+    line), the chunk before it; from the text between chunks, the chunk
+    above.
+    Outside documents (R, Python... files), they do what |]]| and |[[| do
+    there: the filetype plugin's mapping (Python's goes to the next `def` or
+    `class`), which replent keeps before `on_attach` maps these keys, or else
+    Vim's own motion. So `]]` and `[[` can be mapped to them in every buffer.
 
 replent.julia_instantiate()                      *replent.julia_instantiate()*
     In Julia: `using Pkg; Pkg.activate("."); Pkg.instantiate()`.
@@ -183,23 +193,33 @@ replent.julia_instantiate()                      *replent.julia_instantiate()*
 - on code, the top-level statement(s) that line is part of, as tree-sitter
   parses them: a whole function definition, loop, `if`/`else`, or a pipeline
   over several lines; with the other statements on its first and last lines
-  (`x <- 1; y <- 2`). Without a parser for the language, or in a statement
-  with a syntax error, the line alone. The cursor then goes to the next line
-  with code;
-- on a blank line or a comment, nothing: the cursor moves to the next code;
+  (`x <- 1; y <- 2`). In Julia, a docstring and what it documents (on the
+  line below it) go together, from either. Without a parser for the
+  language, or in a statement with a syntax error, the line alone. The
+  cursor then goes to the next line with code; after the last statement, it
+  stays, and pressing again sends nothing (until the buffer changes);
+- on a blank line or a comment, nothing: the cursor moves to the next code.
+  Tree-sitter tells comments: a block comment (Julia's `#= =#`, MATLAB's
+  `%{ %}`) is skipped whole, and a line of a multi-line string that starts
+  with `#` is code;
 - in a document, on a chunk's header, the whole chunk, and the cursor goes to
   the next chunk's header; inside a chunk, as in code, but never past the
   chunk; on the text around chunks, nothing: the cursor goes to the next
-  chunk. Chunks in other languages (bash...) and empty ones are skipped.
+  chunk. Chunks in other languages (bash...) and empty ones are skipped. An
+  indented chunk (in a list item) is sent without its header's indentation.
 
 When nothing could be sent (no REPL runs), the cursor stays.
 
 Code is pasted as each REPL needs it: Python and Julia with bracketed paste
 (blank lines inside a function are kept, and nothing is auto-indented), with
 a second Enter after Python code over several lines or a compound statement;
-R and MATLAB typed line by line. R code with a tab or a line over 4000 bytes
-(which R's console can't take as typed) is written to a temporary file and
-sourced. Control characters are removed.
+R and MATLAB typed line by line. In a terminal, bracketed code sent right
+after the REPL starts waits until it shows its prompt (its output settles, or
+5 seconds pass). Python code is sent without the indentation all its lines
+share (lines selected inside a function). R code with a tab or a line over
+4000 bytes (which R's console can't take as typed) is written to a temporary
+file and sourced; MATLAB's tabs are typed as spaces (a tab would complete).
+Control characters are removed.
 
 ==============================================================================
 7. Safety                                                     *replent-safety*

@@ -12,18 +12,22 @@ Contributions are very welcome! See [Contributing](#contributing).
 ## Features
 
 - **Whole statements, found with tree-sitter.** Sending from a line sends the top-level statement(s)
-  it's part of (a function definition, a loop, a pipeline over several lines, `x <- 1; y <- 2`),
-  and the cursor moves on to the next code. Blank lines and comments are skipped.
+  it's part of (a function definition, a loop, a pipeline over several lines, `x <- 1; y <- 2`;
+  in Julia, with its docstring), and the cursor moves on to the next code. Blank lines and comments
+  (block comments too) are skipped; after the last statement, pressing again sends nothing.
 - **Literate documents**: R Markdown, Quarto, Rnoweb and jnoweb. On a chunk's header, the whole
   chunk is sent and the cursor goes to the next chunk; inside a chunk, statement by statement
   (never past the chunk); on the text around chunks, the cursor moves to the next chunk. Each chunk
-  goes to the REPL of its language (a Quarto file can mix R and Python).
+  goes to the REPL of its language (a Quarto file can mix R and Python), without the chunk's
+  indentation (a chunk in a list item).
 - **Code goes to its REPL and nowhere else.** Each language has one REPL, the one replent started:
   a terminal job, or a tmux pane (by its id and process id), checked to still run right before
   every send. If it's gone, nothing is sent, and you're told.
 - **Pasted as each REPL needs it.** Bracketed paste for Python and Julia (blank lines inside a
-  function, no auto-indentation), the Enter presses that run it, control characters removed. R code
-  that its console can't take as typed (tabs, lines over 4000 bytes) is sourced from a file.
+  function, no auto-indentation), once the REPL shows its prompt; the Enter presses that run it;
+  control characters removed. Python code without the indentation its lines share (code selected
+  inside a function). R code that its console can't take as typed (tabs, lines over 4000 bytes) is
+  sourced from a file; MATLAB's tabs are typed as spaces.
 - **The REPL's directory**: set to the file's folder (`setwd()`, `os.chdir()`, `cd()`).
 - **Julia channels**: with several juliaup channels installed, you pick the one to start.
 - **No keymaps are set.** You map what you want, in `on_attach`. Nothing loads until it's used.
@@ -141,19 +145,26 @@ replent.send_lines(first, last)
 replent.send_buffer()        -- the buffer (R: sourced; a document: its chunks' code)
 replent.send(text, lang?)    -- any text (a string or a list of lines) → boolean: sent
 replent.cd()                 -- the REPL's directory: the file's folder
-replent.next_chunk()         -- to the next / previous chunk's first line
-replent.prev_chunk()
+replent.next_chunk()         -- to the next / previous chunk's first line (outside documents: the
+replent.prev_chunk()         -- filetype's own ]] / [[, see below)
 replent.julia_instantiate()  -- Pkg.activate(".") and Pkg.instantiate()
 ```
 
 Everything acts on the current buffer, for the language of the code at the cursor. See
 `:help replent` for the details.
 
+`next_chunk()` goes to the first chunk below the cursor; `prev_chunk()`, from inside a chunk (its
+header, code or closing line), to the chunk before it, and from the text between chunks, to the
+chunk above. Both take a count. Outside documents (a `.py` or `.R` file), they do what `]]` and
+`[[` do there: the ftplugin's mapping (Python's, to the next `def` or `class`), kept by replent
+before `on_attach` maps these keys, else Vim's own motion. So mapping them in `on_attach`, for
+every buffer, is fine.
+
 ### The REPL window (terminal strategy)
 
-The REPL opens in a split beside the code, in a buffer named after its language (`repl://R`), and
-the cursor stays in the code. Closing its window
-(`:close`) doesn't stop it: `start()` shows it again, scrolled to the newest output. When the REPL
+The REPL opens in a split beside the code (started from a floating window, beside the window
+under it), in a buffer named after its language (`repl://R`), and the cursor stays in the code.
+Closing its window (`:close`) doesn't stop it: `start()` shows it again, scrolled to the newest output. When the REPL
 quits on its own (`q()` in R), its window closes; when it fails, the window stays, with the error.
 
 ---

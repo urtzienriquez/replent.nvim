@@ -8,18 +8,52 @@ local M = {}
 ---@class replent.TerminalHandle
 ---@field buf integer
 ---@field job integer
+---@field ready boolean The REPL has shown its prompt (or was given time to)
+---@field queue { text: string, opts: { bracketed: boolean, enters: integer } }[] Sent before then
+
+-- A REPL is taken to be ready, its prompt shown, once its output has settled (or after a while):
+-- pasted before, the bracketed-paste codes would show raw, ahead of the prompt.
+local SETTLE_MS, READY_TIMEOUT_MS = 150, 5000
 
 local function options()
   return require("replent.config").options.terminal
 end
 
---- A new window, split from the current one, showing `buf`: a vertical split of the configured
---- width if the current window leaves the editor enough room, else a horizontal one.
+--- Whether `win` is a window of the editor's layout (not a floating one).
+---@param win integer
+---@return boolean
+local function is_split(win)
+  return win ~= 0 and api.nvim_win_is_valid(win) and api.nvim_win_get_config(win).relative == ""
+end
+
+--- The window to split: the current one, or if it floats, the previous one, or any of the tab
+--- page's that doesn't float.
+---@return integer
+local function window_to_split()
+  local current = api.nvim_get_current_win()
+  if is_split(current) then
+    return current
+  end
+  local previous = vim.fn.win_getid(vim.fn.winnr("#"))
+  if is_split(previous) and api.nvim_win_get_tabpage(previous) == api.nvim_get_current_tabpage() then
+    return previous
+  end
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if is_split(win) then
+      return win
+    end
+  end
+  return current
+end
+
+--- A new window, split from the current one (not a floating one: see window_to_split), showing
+--- `buf`: a vertical split of the configured width if that window leaves the editor enough room,
+--- else a horizontal one.
 ---@param buf integer
 ---@return integer window
 local function open_window(buf)
   local opts = options()
-  local current = api.nvim_get_current_win()
+  local current = window_to_split()
   local width = api.nvim_win_get_width(current)
   local config ---@type vim.api.keyset.win_config
   if opts.width > 0 and width > opts.width + opts.min_editor_width then
@@ -72,6 +106,55 @@ local function rename(buf, lang_name)
   end
 end
 
+--- Types `text` into the REPL's job (see M.send).
+---@param handle replent.TerminalHandle
+---@param text string
+---@param opts { bracketed: boolean, enters: integer }
+local function write(handle, text, opts)
+  text = text:gsub("\n", "\r")
+  if opts.bracketed then
+    text = "\27[200~" .. text .. "\27[201~"
+  end
+  api.nvim_chan_send(handle.job, text .. ("\r"):rep(opts.enters))
+  follow(handle.buf)
+end
+
+--- Marks the REPL ready once its output settles (or after READY_TIMEOUT_MS), and then types the code
+--- sent before, if it still runs.
+---@param handle replent.TerminalHandle
+local function watch(handle)
+  local settle, timeout = assert(vim.uv.new_timer()), assert(vim.uv.new_timer())
+  local function ready()
+    if handle.ready then
+      return
+    end
+    handle.ready = true
+    for _, timer in ipairs({ settle, timeout }) do
+      timer:stop()
+      timer:close()
+    end
+    local queue = handle.queue
+    handle.queue = {}
+    for _, item in ipairs(queue) do
+      if not M.alive(handle) then
+        break
+      end
+      write(handle, item.text, item.opts)
+    end
+  end
+  local on_ready = vim.schedule_wrap(ready)
+  api.nvim_buf_attach(handle.buf, false, {
+    on_lines = function()
+      if handle.ready then
+        return true -- (detaches)
+      end
+      settle:stop()
+      settle:start(SETTLE_MS, 0, on_ready)
+    end,
+  })
+  timeout:start(READY_TIMEOUT_MS, 0, on_ready)
+end
+
 --- Starts `command` in a terminal in a new split (the cursor stays where it is), in a buffer named
 --- after the language.
 ---@param command string
@@ -82,7 +165,11 @@ end
 function M.start(command, lang_name, on_exit)
   local cwd = vim.fn.getcwd() -- (the code window's)
   local buf = api.nvim_create_buf(options().listed, false)
-  local win = open_window(buf)
+  local opened, win = pcall(open_window, buf)
+  if not opened then
+    pcall(api.nvim_buf_delete, buf, { force = true })
+    return nil, tostring(win)
+  end
   local ok, job = pcall(api.nvim_buf_call, buf, function()
     return vim.fn.jobstart(command, {
       term = true,
@@ -100,7 +187,9 @@ function M.start(command, lang_name, on_exit)
     return nil, ok and ("could not run %q"):format(command) or tostring(job)
   end
   rename(buf, lang_name)
-  return { buf = buf, job = job }
+  local handle = { buf = buf, job = job, ready = false, queue = {} } ---@type replent.TerminalHandle
+  watch(handle)
+  return handle
 end
 
 --- Whether the REPL still runs, in its terminal buffer.
@@ -115,7 +204,8 @@ function M.alive(handle)
 end
 
 --- Types `text` into the REPL, then presses Enter `enters` times. Bracketed-paste codes around it
---- make the REPL take it as one paste (no auto-indentation, blank lines kept).
+--- make the REPL take it as one paste (no auto-indentation, blank lines kept). Bracketed code sent
+--- before the REPL is ready waits for it (and the code sent after that, to keep the order).
 ---@param handle replent.TerminalHandle
 ---@param text string Code without control characters
 ---@param opts { bracketed: boolean, enters: integer }
@@ -124,12 +214,11 @@ function M.send(handle, text, opts)
   if not M.alive(handle) then
     return false
   end
-  text = text:gsub("\n", "\r")
-  if opts.bracketed then
-    text = "\27[200~" .. text .. "\27[201~"
+  if not handle.ready and (opts.bracketed or #handle.queue > 0) then
+    handle.queue[#handle.queue + 1] = { text = text, opts = opts }
+    return true
   end
-  api.nvim_chan_send(handle.job, text .. ("\r"):rep(opts.enters))
-  follow(handle.buf)
+  write(handle, text, opts)
   return true
 end
 
@@ -142,7 +231,11 @@ function M.show(handle)
       return
     end
   end
-  open_window(handle.buf)
+  local ok, err = pcall(open_window, handle.buf)
+  if not ok then
+    vim.notify("replent: " .. tostring(err), vim.log.levels.ERROR)
+    return
+  end
   follow(handle.buf)
 end
 
