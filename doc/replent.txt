@@ -63,13 +63,13 @@ Defaults: >lua
       on_attach = nil,
       languages = {},
       terminal = {
-        width = 80,
+        width = 0.5,
         min_editor_width = 80,
         height = 15,
         position = "right",
         listed = true,
         name = "repl://%s",
-        options = { winfixwidth = true, winfixheight = true },
+        options = { winfixheight = true },
       },
       tmux = { position = "right", size = nil },
     })
@@ -101,11 +101,13 @@ languages ~
                        version 3.13: set it to false for an older one.
 
 terminal ~
-    The REPL's split. It's vertical, `width` columns wide, on the `position`
-    side ("right" or "left") if the current window is wider than `width` +
+    The REPL's split. It's vertical, `width` wide, on the `position` side
+    ("right" or "left") if the current window is wider than that +
     `min_editor_width`; else horizontal, `height` rows high ("below" or
-    "above"; a `position` of "right" or "left" puts it below). `width` 0:
-    always horizontal; `height` 0: half the window. `listed`: whether the
+    "above"; a `position` of "right" or "left" puts it below). `width` is in
+    columns, or, below 1, a fraction of the current window: 0.5 (the
+    default) makes the REPL as wide as the code. `width` 0: always
+    horizontal; `height` 0: half the window. `listed`: whether the
     REPL's buffer shows in |:ls|. `name`: the REPL buffer's name, `%s` being
     the language's (R, Python, Julia, MATLAB): "repl://R". A name without
     "://" would be taken for a file in the current directory. `options`: the

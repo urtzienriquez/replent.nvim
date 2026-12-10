@@ -47,17 +47,18 @@ local function window_to_split()
 end
 
 --- A new window, split from the current one (not a floating one: see window_to_split), showing
---- `buf`: a vertical split of the configured width if that window leaves the editor enough room,
---- else a horizontal one.
+--- `buf`: a vertical split of the configured width (columns, or a fraction of that window) if that
+--- window leaves the editor enough room, else a horizontal one.
 ---@param buf integer
 ---@return integer window
 local function open_window(buf)
   local opts = options()
   local current = window_to_split()
   local width = api.nvim_win_get_width(current)
+  local cols = opts.width < 1 and math.floor(width * opts.width) or opts.width
   local config ---@type vim.api.keyset.win_config
-  if opts.width > 0 and width > opts.width + opts.min_editor_width then
-    config = { split = opts.position == "left" and "left" or "right", width = opts.width }
+  if opts.width > 0 and width > cols + opts.min_editor_width then
+    config = { split = opts.position == "left" and "left" or "right", width = cols }
   else
     config = { split = opts.position == "above" and "above" or "below" }
     if opts.height > 0 and opts.height < api.nvim_win_get_height(current) - 1 then

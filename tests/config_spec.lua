@@ -15,7 +15,7 @@ describe("config", function()
   it("starts from the defaults on every setup", function()
     config.setup({ terminal = { width = 60 } })
     config.setup({})
-    assert.equal(80, config.options.terminal.width)
+    assert.equal(0.5, config.options.terminal.width)
   end)
 
   it("rejects invalid options", function()

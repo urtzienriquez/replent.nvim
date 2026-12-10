@@ -100,13 +100,13 @@ require("replent").setup({
     -- matlab = { command = "matlab -nodesktop -nosplash", bracketed_paste = false },
   },
   terminal = {
-    width = 80, -- a vertical split this wide, if the window has room (0: always horizontal)
+    width = 0.5, -- a vertical split this wide (columns, or a fraction of the window: 0.5, as wide as the code), if the window has room (0: always horizontal)
     min_editor_width = 80, -- the room left to the code for a vertical split
     height = 15, -- else a horizontal split this high (0: half the window)
     position = "right", -- "right" | "left" (vertical), "below" | "above" (horizontal)
     listed = true, -- the REPL's buffer shows in :ls
     name = "repl://%s", -- the REPL's buffer's name (%s: R, Python, Julia, MATLAB)
-    options = { winfixwidth = true, winfixheight = true }, -- the REPL window's options
+    options = { winfixheight = true }, -- the REPL window's options
   },
   tmux = {
     position = "right", -- the side of Neovim's pane where the REPL's opens

@@ -1,5 +1,5 @@
 ---@class replent.WindowConfig
----@field width integer Columns of a vertical REPL split (0: always split horizontally)
+---@field width number Columns of a vertical REPL split, or a fraction (<1) of the window (0: always split horizontally)
 ---@field min_editor_width integer Columns left to the editor before a vertical split is used
 ---@field height integer Rows of a horizontal REPL split (0: an equal split)
 ---@field position "right"|"left"|"below"|"above"
@@ -32,14 +32,15 @@ M.defaults = {
   on_attach = nil,
   languages = {},
   terminal = {
-    width = 80,
+    width = 0.5,
     min_editor_width = 80,
     height = 15,
     position = "right",
     listed = true,
     name = "repl://%s",
-    -- (a fixed size: resizing the editor resizes the code, not the REPL)
-    options = { winfixwidth = true, winfixheight = true },
+    -- (a fixed height: resizing the editor resizes the code, not a horizontal REPL; a vertical one
+    -- stays as wide as the code, through <C-w>=)
+    options = { winfixheight = true },
   },
   tmux = {
     position = "right",
