@@ -105,7 +105,6 @@ require("replent").setup({
     height = 15, -- else a horizontal split this high (0: half the window)
     position = "right", -- "right" | "left" (vertical), "below" | "above" (horizontal)
     listed = true, -- the REPL's buffer shows in :ls
-    name = "repl://%s", -- the REPL's buffer's name (%s: R, Python, Julia, MATLAB)
     options = { winfixheight = true }, -- the REPL window's options
   },
   tmux = {
@@ -163,9 +162,12 @@ every buffer, is fine.
 ### The REPL window (terminal strategy)
 
 The REPL opens in a split beside the code (started from a floating window, beside the window
-under it), in a buffer named after its language (`repl://R`), and the cursor stays in the code.
+under it), and the cursor stays in the code.
 Closing its window (`:close`) doesn't stop it: `start()` shows it again, scrolled to the newest output. When the REPL
 quits on its own (`q()` in R), its window closes; when it fails, the window stays, with the error.
+When a session brings Neovim's terminals back (`:mksession` with `terminal` in `'sessionoptions'`,
+as rextty's saved sessions do), replent takes the terminal running the language's REPL command as
+that REPL: code goes to it, and `start()` doesn't open a second one.
 
 ---
 

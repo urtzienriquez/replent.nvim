@@ -68,7 +68,6 @@ Defaults: >lua
         height = 15,
         position = "right",
         listed = true,
-        name = "repl://%s",
         options = { winfixheight = true },
       },
       tmux = { position = "right", size = nil },
@@ -108,16 +107,19 @@ terminal ~
     columns, or, below 1, a fraction of the current window: 0.5 (the
     default) makes the REPL as wide as the code. `width` 0: always
     horizontal; `height` 0: half the window. `listed`: whether the
-    REPL's buffer shows in |:ls|. `name`: the REPL buffer's name, `%s` being
-    the language's (R, Python, Julia, MATLAB): "repl://R". A name without
-    "://" would be taken for a file in the current directory. `options`: the
-    REPL window's local options.
+    REPL's buffer shows in |:ls| (it keeps the name Neovim gives terminals,
+    "term://..."). `options`: the REPL window's local options.
 
     Sessions: a REPL's buffer sets `b:sessman_restore`, so sessman.nvim
     saves it with the session and, when the session is loaded, starts it
     again through replent, in its window, after its saved text (the REPL
     itself starts fresh). If the REPL was started already while the session
     loaded (from `on_attach`), that one is moved into the saved window.
+
+    Other sessions: when a session brings Neovim's terminals back
+    (|:mksession| with "terminal" in 'sessionoptions', as rextty's saved
+    sessions do), the terminal running exactly the language's `command` is
+    taken as its REPL: code goes to it, and no second one is started.
 
 tmux ~
     `position`: the side of Neovim's pane where the REPL's opens. `size`: its

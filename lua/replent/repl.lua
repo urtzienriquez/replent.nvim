@@ -1,6 +1,7 @@
 --- The running REPLs, one per language, and the only way code reaches them: the REPL replent
---- started for the language, which its backend checks still runs right before writing to it.
---- Nothing is ever sent anywhere else.
+--- started for the language, which its backend checks still runs right before writing to it. Or,
+--- with none, a terminal that runs exactly the language's REPL command, which a session brought
+--- back (see adopt). Nothing is ever sent anywhere else.
 
 local languages = require("replent.languages")
 
@@ -14,6 +15,7 @@ local M = {}
 ---@field send fun(handle: any, text: string, opts: { bracketed: boolean, enters: integer }): boolean Sends only if alive
 ---@field show fun(handle: any)
 ---@field close fun(handle: any)
+---@field adopt? fun(command: string): any?
 
 ---@class replent.Repl
 ---@field backend replent.Backend
@@ -32,6 +34,31 @@ local function backend()
   return require("replent.backends." .. require("replent.config").options.strategy)
 end
 
+--- Makes `repl` the REPL of `lang`. sessman.nvim saves it with the session, and brings it back
+--- through M.restore.
+---@param lang string
+---@param repl replent.Repl
+local function register(lang, repl)
+  repls[lang] = repl
+  local buf = repl.handle.buf
+  if buf and api.nvim_buf_is_valid(buf) then
+    vim.b[buf].sessman_restore = ("require('replent.repl').restore(%q, ctx)"):format(lang)
+  end
+end
+
+--- A REPL of `lang` that replent didn't start, running in a terminal a session brought back.
+---@param lang string
+---@return replent.Repl?
+local function adopt(lang)
+  local b, spec = backend(), languages.get(lang)
+  local handle = spec and b.adopt and b.adopt(spec.command)
+  if handle then
+    local repl = { backend = b, handle = handle }
+    register(lang, repl)
+    return repl
+  end
+end
+
 --- The REPL of `lang`, if it still runs.
 ---@param lang string
 ---@return replent.Repl?
@@ -39,9 +66,9 @@ local function running(lang)
   local repl = repls[lang]
   if repl and not repl.backend.alive(repl.handle) then
     repls[lang] = nil
-    return nil
+    repl = nil
   end
-  return repl
+  return repl or adopt(lang)
 end
 
 --- Whether a REPL of `lang` runs.
@@ -80,11 +107,7 @@ local function spawn(lang, spec, command, opts)
     return
   end
   repl = { backend = b, handle = handle }
-  repls[lang] = repl
-  -- sessman.nvim saves it with the session, and brings it back through M.restore
-  if handle.buf and api.nvim_buf_is_valid(handle.buf) then
-    vim.b[handle.buf].sessman_restore = ("require('replent.repl').restore(%q, ctx)"):format(lang)
-  end
+  register(lang, repl)
 end
 
 --- Starts the REPL of `lang`, or shows it if it runs already (in a hidden window).
@@ -215,7 +238,7 @@ function M.send(lang, text)
   if spec.expand_tabs then
     text = text:gsub("\t", "    ")
   end
-  local repl = repls[lang]
+  local repl = running(lang)
   if repl then
     if spec.needs_source and spec.needs_source(text) then
       text = M.source_command(spec, vim.split(text, "\n", { plain = true }))

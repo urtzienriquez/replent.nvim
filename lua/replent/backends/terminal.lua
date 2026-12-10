@@ -82,31 +82,6 @@ local function follow(buf)
   end
 end
 
---- Names the terminal `buf` after the language (`terminal.name`), with a number if a buffer has that
---- name already (a REPL that failed, kept to show its error).
----@param buf integer
----@param lang_name string
-local function rename(buf, lang_name)
-  local old = api.nvim_buf_get_name(buf)
-  local taken = {}
-  for _, b in ipairs(api.nvim_list_bufs()) do
-    taken[api.nvim_buf_get_name(b)] = b
-  end
-  local base = options().name:format(lang_name)
-  local name, n = base, 1
-  while taken[name] do
-    n = n + 1
-    name = ("%s (%d)"):format(base, n)
-  end
-  api.nvim_buf_set_name(buf, name)
-  -- (renaming leaves an unloaded buffer of the old name behind, as the alternate file: wiped)
-  for _, b in ipairs(api.nvim_list_bufs()) do
-    if b ~= buf and not api.nvim_buf_is_loaded(b) and api.nvim_buf_get_name(b) == old then
-      api.nvim_buf_delete(b, { force = true })
-    end
-  end
-end
-
 --- Types `text` into the REPL's job (see M.send).
 ---@param handle replent.TerminalHandle
 ---@param text string
@@ -156,16 +131,16 @@ local function watch(handle)
   timeout:start(READY_TIMEOUT_MS, 0, on_ready)
 end
 
---- Starts `command` in a terminal in a new split (the cursor stays where it is), in a buffer named
---- after the language. With `opts.buf`, in that buffer instead, in the windows that show it, run
+--- Starts `command` in a terminal in a new split (the cursor stays where it is), in a buffer of
+--- Neovim's naming (term://...). With `opts.buf`, in that buffer instead, in the windows that show it, run
 --- by `opts.run` (sessman's ctx.start, which shows the saved scrollback first).
 ---@param command string
----@param lang_name string The language's name ("R", "Python"...)
+---@param _ string The language's name ("R", "Python"...): unused
 ---@param on_exit fun(code: integer) Called when the REPL exits (not when its buffer was deleted)
 ---@param opts? { buf?: integer, cwd?: string, run?: fun(cmd: string, opts: table): integer }
 ---@return replent.TerminalHandle? handle
 ---@return string? error
-function M.start(command, lang_name, on_exit, opts)
+function M.start(command, _, on_exit, opts)
   opts = opts or {}
   local cwd = opts.cwd or vim.fn.getcwd() -- (the code window's)
   local buf, win = opts.buf, nil
@@ -200,10 +175,33 @@ function M.start(command, lang_name, on_exit, opts)
     end
     return nil, ok and ("could not run %q"):format(command) or tostring(job)
   end
-  rename(buf, lang_name)
   local handle = { buf = buf, job = job, ready = false, queue = {} } ---@type replent.TerminalHandle
   watch(handle)
   return handle
+end
+
+--- A REPL running `command` that replent didn't start: a terminal buffer whose job still runs, and
+--- whose name (term://CWD//PID:COMMAND) says it runs `command` itself (not a shell running it), as
+--- when a session (:mksession with 'sessionoptions' "terminal") brings terminals back. A juliaup
+--- channel after the program (`julia +1.11`) is ignored.
+---@param command string
+---@return replent.TerminalHandle? handle
+function M.adopt(command)
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    local ran = api.nvim_buf_get_name(buf):match("^term://.-//%d+:(.*)$")
+    local job = vim.bo[buf].channel
+    if
+      ran
+      and vim.bo[buf].buftype == "terminal"
+      and job > 0
+      and vim.fn.jobwait({ job }, 0)[1] == -1
+      and (ran == command or ran:gsub("^(%S+) %+%S+", "%1", 1) == command)
+    then
+      local handle = { buf = buf, job = job, ready = false, queue = {} } ---@type replent.TerminalHandle
+      watch(handle)
+      return handle
+    end
+  end
 end
 
 --- Whether the REPL still runs, in its terminal buffer.

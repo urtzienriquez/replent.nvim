@@ -4,7 +4,6 @@
 ---@field height integer Rows of a horizontal REPL split (0: an equal split)
 ---@field position "right"|"left"|"below"|"above"
 ---@field listed boolean Whether the REPL buffer shows in `:ls`
----@field name string The REPL buffer's name: `%s` is the language's ("R", "Python"...)
 ---@field options table<string, any> Window-local options of the REPL window
 
 ---@class replent.TmuxConfig
@@ -37,7 +36,6 @@ M.defaults = {
     height = 15,
     position = "right",
     listed = true,
-    name = "repl://%s",
     -- (a fixed height: resizing the editor resizes the code, not a horizontal REPL; a vertical one
     -- stays as wide as the code, through <C-w>=)
     options = { winfixheight = true },
@@ -67,7 +65,6 @@ function M.setup(opts)
   vim.validate("on_attach", merged.on_attach, "function", true)
   vim.validate("filetypes", merged.filetypes, "table")
   vim.validate("languages", merged.languages, "table")
-  vim.validate("terminal.name", merged.terminal.name, "string")
   for _, section in ipairs({ "terminal", "tmux" }) do
     vim.validate(section .. ".position", merged[section].position, function(p)
       return POSITIONS[p] ~= nil
